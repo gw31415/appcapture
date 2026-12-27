@@ -4,7 +4,7 @@ macOS 15 以降で、選んだアプリの再生音を 48 kHz ステレオの仮
 
 Apple Silicon では `brew install --cask gw31415/tap/appcapture` でアプリとドライバーを導入できます。導入時に Core Audio が再起動します。
 
-このリポジトリは単独でビルド・試験・配布ができます。[AudioRouter](https://github.com/gw31415/audiorouter) は `apps/appcapture` にこのリポジトリを submodule として組み込み、AppCapture を「アプリ音声入力」として扱います。
+[配布物](https://github.com/gw31415/appcapture/releases/latest)には AppCapture.app と専用ドライバーが入っています。単独で利用でき、[AudioRouter](https://github.com/gw31415/audiorouter) を併用すると「アプリ音声入力」として操作できます。
 
 ## 使い方
 
