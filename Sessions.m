@@ -92,7 +92,7 @@ static NSDictionary *destinations(void) {
 // groups can receive an edge, so stopped groups are never intermediaries.
 // A candidate edge A -> B closes a cycle iff A is reachable from B. This
 // also covers a stopped B as a start candidate without activating other sinks.
-static NSDictionary *forbidden(NSArray *rows) {
+static NSDictionary *cycleMap(NSArray *rows, BOOL includeIdle, Group *edited, NSArray *next) {
     NSArray *uids = groups.allKeys;
     NSUInteger count = uids.count;
     _Static_assert(MaxGroups <= 32, "group adjacency mask");
@@ -114,10 +114,10 @@ static NSDictionary *forbidden(NSArray *rows) {
     }
     for (NSUInteger target = 0; target < count; target++) {
         Group *g = groups[uids[target]];
-        if (!g->armed)
+        if (!includeIdle && !g->armed)
             continue;
         uint32_t sources = 0;
-        for (NSString *key in g->selection)
+        for (NSString *key in (g == edited ? next : g->selection))
             sources |= [reads[key] unsignedIntValue];
         for (NSUInteger i = 0; i < count; i++)
             if (sources & (UINT32_C(1) << i))
@@ -136,6 +136,9 @@ static NSDictionary *forbidden(NSArray *rows) {
         bad[uids[i]] = keys;
     }
     return bad;
+}
+static NSDictionary *forbidden(NSArray *rows) {
+    return cycleMap(rows, NO, nil, nil);
 }
 static NSDictionary *watchTokens(void) {
     NSMutableDictionary *tokens = [NSMutableDictionary dictionary];
@@ -198,6 +201,7 @@ static bool inspect(bool start) {
             continue;
         }
         if (!switchInput(g, activeIDs)) {
+            requireReaderReview();
             g->error = @"アプリの音声を取得できません";
             message = g->error;
             disarm(g);

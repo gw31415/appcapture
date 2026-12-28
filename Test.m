@@ -104,6 +104,18 @@ static void testCycles(void) {
     NSArray *one = @[ @[ @"A", @1, @YES, @[] ], @[ @"A", @2, @NO, origins[@"wet"] ] ];
     assert([activeProcesses(a, one) isEqual:@[ @1 ]]);
     assert(![forbidden(one)[@"A"] containsObject:@"A"]);
+    // Hypothetical DAW reader closes A -> B -> A even while B is idle.
+    uint64_t before = revision;
+    NSArray *leases = @[@{@"uid":@"A", @"bundle":@"B"}];
+    assert(!safeReaders(one, leases, nil, nil));
+    assert(!safeReaders(@[], @[@{@"uid":@"A", @"bundle":@"A"}], nil, nil));
+    assert(safeReaders(@[], leases, nil, nil));
+    assert(!safeReaders(@[], leases, a, @[@"B"]));
+    assert(safeReaders(one, leases, b, @[]));
+    assert(!safeReaders(nil, leases, nil, nil));
+    assert(!safeReaders(one, @[@{@"uid":@"unknown", @"bundle":@"A"}], nil, nil));
+    assert(revision == before && !b->armed && !a->excluded.count && !b->excluded.count &&
+           [a->selection isEqual:@[@"A"]] && [b->selection isEqual:@[@"B"]]);
     filterReaders(one);
     assert(a->armed && a->selection.count && !a->excluded.count);
     NSArray *two = [one arrayByAddingObject:@[ @"B", @3, @YES, @[ @"A" ] ]];

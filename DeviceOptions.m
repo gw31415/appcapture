@@ -51,7 +51,7 @@ static NSString *acString(id s) { return [s isKindOfClass:NSString.class] ? s : 
     NSSearchField *search;
     NSTextField *heading, *count, *emptyText, *formTitle, *nameField,
         *formHelp, *deviceTitle, *noApps;
-    NSButton *add, *remove, *rename, *first, *save, *cancel;
+    NSButton *add, *remove, *rename, *first, *save, *cancel, *prepare;
 }
 - (instancetype)initWithUID:(NSString *)uid send:(void (^)(NSDictionary *))send;
 - (void)update:(NSDictionary *)value;
@@ -91,6 +91,7 @@ static NSString *acString(id s) { return [s isKindOfClass:NSString.class] ? s : 
     search.placeholderString = @"アプリを検索";
     search.accessibilityLabel = search.placeholderString;
     [detail addSubview:search];
+    prepare = acButton(detail, @"取得権限を確認して準備", self, @selector(prepareCapture:));
     apps = acScroll(detail);
     noApps = acLabel(detail, 12, NO);
     noApps.textColor = NSColor.secondaryLabelColor;
@@ -152,7 +153,10 @@ static NSString *acString(id s) { return [s isKindOfClass:NSString.class] ? s : 
     acBox(rename, right - 124, 14, 108, 28);
     acBox(count, inset, 48, width, 20);
     acBox(search, inset, searchTop, width, 26);
+    acBox(prepare, inset, body - 33, width, 28);
+    if (!prepare.hidden) body -= 35;
     acBox(apps, listInset, searchTop + 34, right - 2 * listInset, body - searchTop - (fixedUID ? 34 : 45));
+    body = h;
     acBox(noApps, inset, searchTop + 46, width, 20);
     for (NSScrollView *s in @[ list, apps ]) {
         NSView *doc = s.documentView;
@@ -194,6 +198,13 @@ static NSString *acString(id s) { return [s isKindOfClass:NSString.class] ? s : 
     if (fixedUID && acString(snapshot[@"display_id"]).length)
         request[@"display_id"] = snapshot[@"display_id"];
     return request;
+}
+- (void)prepareCapture:(NSButton *)sender {
+    if (!sendAction || !device || detail.hidden || !prepare.enabled || prepare.hidden)
+        return;
+    NSMutableDictionary *q = [self command:@"appcapture.put"].mutableCopy;
+    q[@"payload"] = @{@"id":device[@"id"], @"prepare_capture":@YES};
+    sendAction(q);
 }
 - (void)toggleApp:(NSButton *)sender {
     if (!sendAction || !device || detail.hidden || !sender.enabled ||
@@ -466,6 +477,12 @@ static NSString *acString(id s) { return [s isKindOfClass:NSString.class] ? s : 
         editing = nil;
         if (!error.length) [self notice:@"設定が変わりました。対象を確認してやり直してください。"];
     }
+    NSString *permission = acString(device[@"permission"]);
+    prepare.hidden = !permission.length;
+    prepare.enabled = !busy && ![permission isEqual:@"確認中…"];
+    prepare.toolTip = permission;
+    prepare.title = [permission isEqual:@"取得準備完了"] ? @"取得準備完了（再確認）" :
+                    [permission isEqual:@"確認中…"] ? permission : @"取得権限を確認して準備";
     sidebar.hidden = fixedUID || !devices.count;
     detail.hidden = (!device && !preparing) || editing;
     form.hidden = !known || !editing;
@@ -501,6 +518,8 @@ static NSString *acString(id s) { return [s isKindOfClass:NSString.class] ? s : 
         noApps.toolTip = nil;
     } else if (!detail.hidden) {
         heading.toolTip = heading.stringValue = device[@"name"];
+        if (permission.length > 10)
+            issue = permission;
         if ([device[@"message"] length])
             issue = device[@"message"];
         if ([device[@"refused"] count] && (!issue.length || [issue containsString:@"除外"]))

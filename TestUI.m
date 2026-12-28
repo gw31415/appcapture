@@ -191,6 +191,20 @@ int main(void) {
             assert(NSMinY(find.frame) == 0 && NSWidth(find.frame) == width.doubleValue - 4);
             assert(NSWidth(choices.frame) == width.doubleValue && NSMaxY(choices.frame) == 306);
         }
+        NSMutableDictionary *withPermission = s.mutableCopy;
+        NSMutableDictionary *row = [s[@"groups"][0] mutableCopy];
+        row[@"permission"] = @"未確認";
+        withPermission[@"groups"] = @[row];
+        feed(p, withPermission);
+        [v layoutSubtreeIfNeeded];
+        NSButton *prepareButton = [v valueForKey:@"prepare"];
+        assert(!prepareButton.hidden && prepareButton.enabled);
+        assert(NSMaxY([[v valueForKey:@"apps"] frame]) <= NSMinY(prepareButton.frame));
+        [prepareButton performClick:nil];
+        assert([sent[@"op"] isEqual:@"provider.put"] &&
+               [sent[@"payload"][@"prepare_capture"] isEqual:@YES] &&
+               !sent[@"payload"][@"bundle_ids"]);
+        feed(p, s);
         NSScrollView *embeddedList = [v valueForKey:@"apps"];
         [embeddedList.documentView.subviews[1] performClick:nil];
         assert([sent[@"op"] isEqual:@"provider.put"] &&

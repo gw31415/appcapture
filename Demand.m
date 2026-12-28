@@ -2,7 +2,7 @@
 // The audio callbacks never touch the process list, file system or permissions.
 static NSSet<NSNumber *> *readerDevices;
 static uint64_t nextDemandCheck, interval;
-static bool permissionReady, permissionInFlight;
+static bool permissionReady, permissionInFlight, readerNeedsRecheck;
 static NSString *permissionIssue;
 static uint64_t probeDeadline, probeSerial, probeRetry;
 static unsigned retryStep;
@@ -30,6 +30,7 @@ static void resetProbeBackoff(void) {
 static void probeResult(OSStatus result, bool expired) {
     if (!result && !expired) {
         resetProbeBackoff();
+        readerNeedsRecheck = false;
         permissionReady = true;
         return;
     }
@@ -142,7 +143,7 @@ static void endDemand(void) {
     readerDevices = nil;
     routeDemand = nil;
     nextReconsideration = 0;
-    permissionReady = permissionInFlight = false;
+    readerNeedsRecheck = permissionReady = permissionInFlight = false;
     permissionIssue = nil;
     resetProbeBackoff();
     probeSerial++;
@@ -152,8 +153,13 @@ static void endDemand(void) {
 // One permission check for all simultaneous consumers. A callback may only
 // satisfy the exact set of tickets it observed. Re-evaluate fresh demand on
 // the owner queue after every asynchronous result, including wake and edits.
+static NSString *permissionState(void) {
+    return permissionInFlight ? @"確認中…" : permissionReady && !readerNeedsRecheck ? @"取得準備完了" :
+           permissionIssue ?: @"未確認";
+}
 static void checkPermission(NSDictionary *tickets) {
-    if (permissionInFlight || permissionReady || permissionIssue || !tickets.count)
+    bool manual = tickets == nil;
+    if (permissionInFlight || permissionReady || permissionIssue || (!manual && !tickets.count))
         return;
     permissionInFlight = true;
     uint64_t serial = ++probeSerial;
@@ -163,6 +169,7 @@ static void checkPermission(NSDictionary *tickets) {
         dispatch_sync(controlQueue, ^{
             if (serial != probeSerial || closing || sleeping || inactive)
                 return;
+            valid = manual;
             for (NSString *uid in tickets) {
                 Group *g = groups[uid];
                 if (g && g->pending && [tickets[uid] isEqual:@(g->ticket)])
@@ -174,6 +181,8 @@ static void checkPermission(NSDictionary *tickets) {
             if (serial != probeSerial || closing)
                 return;
             permissionInFlight = false;
+            if (manual && valid && !sleeping && !inactive)
+                probeResult(result, nowNS() >= probeDeadline);
             for (NSString *uid in tickets) {
                 Group *g = groups[uid];
                 if (!valid || !g || !g->pending || ![tickets[uid] isEqual:@(g->ticket)])
@@ -184,6 +193,16 @@ static void checkPermission(NSDictionary *tickets) {
             reconcileDemand();
         });
     });
+}
+static int32_t prepareCapture(void) {
+    if (closing || sleeping || inactive || permissionInFlight)
+        return ADS_BUSY;
+    permissionReady = false;
+    expireReaders();
+    permissionIssue = nil;
+    resetProbeBackoff();
+    checkPermission(nil);
+    return ADS_OK;
 }
 static void reconcileDemand(void) {
     if (!timer || closing)

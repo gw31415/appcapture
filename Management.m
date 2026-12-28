@@ -121,7 +121,7 @@ static void scanPanel(void) {
 static NSDictionary *panelDevice(Group *g, NSDictionary *bad) {
     NSMutableDictionary *row = identityRow(g).mutableCopy;
     [row addEntriesFromDictionary:@{
-        @"bundle_ids":g->selection, @"unavailable_ids":[bad[g->uid] allObjects] ?: @[],
+        @"permission":permissionState(), @"bundle_ids":g->selection, @"unavailable_ids":[bad[g->uid] allObjects] ?: @[],
         @"refused":g->excluded ?: @[], @"message":g->saveIssue ?: g->error ?: @""
     }];
     return row;
@@ -223,6 +223,8 @@ static int32_t setSelection(Group *g, NSArray *next) {
     [added minusSet:[NSSet setWithArray:g->selection]];
     BOOL adding = added.count > 0;
     if (adding) {
+        if (!allowedWithReservations(g, next))
+            return problem(ADS_DENIED, @"受信中の音声が戻る可能性があります。DAW で受信を停止してください。");
         for (NSDictionary *app in availableApps(g))
             [added removeObject:app[@"id"]];
         if (added.count)
@@ -404,6 +406,8 @@ static int32_t manage(NSDictionary *q, pid_t pid, NSMutableDictionary *out) {
             return ADS_INVALID;
         if (![groupID(g) isEqual:payload[@"id"]])
             return ADS_CONFLICT;
+        if ([payload[@"prepare_capture"] isEqual:@YES])
+            return prepareCapture();
         return setSelection(g, payload[@"bundle_ids"]);
     }
     if ([op isEqual:@"appcapture.rename"] && args.count == 3)

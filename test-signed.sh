@@ -11,6 +11,7 @@ for role in host standalone; do
 done
 export XDG_CONFIG_HOME="$dir/config"
 "$dir/host" inspect "$dir/s" unused
+"$dir/host" reader "$dir/s" unused
 for owner in host standalone; do
     if [[ $owner == host ]]; then client=standalone; else client=host; fi
     "$dir/$owner" server "$dir/s" "$dir/$owner.ready" &

@@ -41,6 +41,8 @@ jobs:
         run: |
           CODE_SIGN_IDENTITY=- driver/test.sh
           AC_TEST_HAL=1 ./test.sh
+      - name: Verify pinned SDK and exercise external AppCapture Receive
+        run: ./external/test.sh
       - name: Verify standalone app and driver
         run: |
           ./build.sh

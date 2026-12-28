@@ -34,8 +34,8 @@ cat > "$contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>AppCapture</string>
 <key>CFBundleIdentifier</key><string>dev.amas.appcapture</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.2</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>選択したアプリの再生音を仮想入力に送ります。</string>

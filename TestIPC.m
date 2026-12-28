@@ -391,6 +391,78 @@ static void inspectFixture(void) {
                                    stringByAppendingPathComponent:@"instance.lock"]]);
     puts("Read-only inventory returns identity only, without opening an owner");
 }
+static int openReaderFixture(void) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un a = readerEndpoint();
+    assert(fd >= 0 && !connect(fd, (struct sockaddr *)&a, sizeof a));
+    configure(fd);
+    return fd;
+}
+static BOOL readerRequestFixture(int fd, uint32_t n) {
+    ACReaderRequest req = {.version=1, .sequence=n};
+    strlcpy(req.uid, testUID.UTF8String, sizeof req.uid);
+    ACReaderReply reply = {};
+    return transfer(fd, &req, sizeof req, true) && transfer(fd, &reply, sizeof reply, false) &&
+           reply.sequence == n && reply.accepted == 1;
+}
+static void readerFixture(void) {
+    Group *g = [Group new];
+    dispatch_sync(controlQueue, ^{
+        g->uid = testUID;
+        g->name = @"Fixture";
+        g->selection = @[@"fixture"];
+        groups[testUID] = g;
+        assert(!permissionReady && !permissionInFlight);
+    });
+    int fd = openReaderFixture();
+    assert(!readerRequestFixture(fd, 1) && !permissionCount);
+    close(fd);
+    for (int attempt = 0; attempt < 2; attempt++) {
+        permitNow = attempt != 0;
+        dispatch_sync(controlQueue, ^{
+            assert(!prepareCapture() && prepareCapture() == ADS_BUSY);
+        });
+        dispatch_semaphore_signal(finish);
+        __block bool waiting = true;
+        for (int i=0; i<200 && waiting; ++i) {
+            usleep(5000);
+            dispatch_sync(controlQueue, ^{ waiting = permissionInFlight; });
+        }
+        assert(!waiting && permissionReady == permitNow && !g->armed);
+        if (!attempt) {
+            fd = openReaderFixture();
+            assert(!readerRequestFixture(fd, 1));
+            close(fd);
+        }
+    }
+    assert(permissionCount == 2);
+    fd = openReaderFixture();
+    assert(readerRequestFixture(fd, 1));
+    dispatch_sync(controlQueue, ^{
+        assert(!g->armed && readerLeases.count == 1);
+        assert(setSelection(g, @[@"fixture", @"candidate"]) == ADS_DENIED);
+        assert(!g->excluded.count && [g->selection isEqual:@[@"fixture"]]);
+    });
+    assert(!readerRequestFixture(fd, 2));
+    close(fd);
+    for (int attempt=0; attempt<3; ++attempt) {
+        fd = openReaderFixture();
+        assert(readerRequestFixture(fd, 1));
+        dispatch_sync(controlQueue, ^{ fixtureReaders = [NSSet setWithObject:testUID]; });
+        assert(readerRequestFixture(fd, 2) && readerRequestFixture(fd, 3));
+        dispatch_sync(controlQueue, ^{
+            fixtureReaders = nil;
+            if (!attempt) changedGroups();
+            else if (attempt == 1) readerDeadlines[readerLeases.allKeys[0]] = @0;
+            else requireReaderReview();
+        });
+        assert(!readerRequestFixture(fd, 4));
+        close(fd);
+    }
+    assert(permissionCount == 2 && !g->excluded.count);
+    api->close(session);
+    puts("Manual permission denial/retry, reader preflight, ACK, renewal and invalidation passed");
+}
 int main(int argc, char **argv) {
     @autoreleasepool {
         assert(argc == 4);
@@ -408,7 +480,8 @@ int main(int argc, char **argv) {
         }
         bool host = strstr(argv[0], "/host") != NULL;
         bool takeover = !strcmp(argv[1], "handoff") || !strcmp(argv[1], "fallback");
-        bool owner = takeover ? !host : !strcmp(argv[1], "server");
+        bool reader = !strcmp(argv[1], "reader");
+        bool owner = reader || (takeover ? !host : !strcmp(argv[1], "server"));
         finish = dispatch_semaphore_create(0);
         api = audio_device_service_get_api(ADS_VERSION_1_0);
         assert(api && api->size == sizeof *api && !audio_device_service_get_api(2<<16));
@@ -427,6 +500,7 @@ int main(int argc, char **argv) {
         assert(state.locality == (owner ? ADS_LOCAL : ADS_PROXY));
         ADSHandle *other;
         assert(api->open(&config, &other, &state) == ADS_BUSY);
+        if (reader) { readerFixture(); return 0; }
         if (takeover) {
             handoff(host, !strcmp(argv[1], "fallback"), config, @(argv[3]));
             return 0;

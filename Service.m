@@ -12,10 +12,12 @@ static void reconcileDemand(void);
 static void reconsiderPermission(void);
 static NSString *ownerEpoch;
 static void pauseForReview(void);
+static void expireReaders(void);
+static void requireReaderReview(void);
 #import "Devices.m"
 #import "Sessions.m"
 
-// Probe only our own process and only while an input has demand.
+// Probe our own process on demand or explicit settings action.
 #ifndef AC_TEST_PERMISSION
 static OSStatus requestPermission(void) {
     pid_t pid = getpid();
@@ -46,10 +48,14 @@ static OSStatus requestPermission(void) {
     return result;
 }
 #endif
+static int32_t prepareCapture(void);
+static NSString *permissionState(void);
+static bool allowedWithReservations(Group *g, NSArray *next);
 #import "Management.m"
 static NSString *const acHostID = @"dev.amas.audiorouter.menu";
 static NSString *const acStandaloneID = @"dev.amas.appcapture";
 #import "Demand.m"
+#import "Reservations.m"
 
 // One local owner and at most one authenticated peer of the other role.
 // IPC uses a persistent connection. EOF is a release even if the host lives.
@@ -261,6 +267,9 @@ static void startOwner(void) {
                 if (![ownerEpoch isEqual:epoch])
                     return;
                 if (settings) {
+                    // A privacy edit cannot be inferred from silent PCM.
+                    // Revalidate CLAP separately from ordinary routed demand.
+                    requireReaderReview();
                     reconsiderPermission();
                     reconcileDemand();
                     return;
@@ -270,6 +279,7 @@ static void startOwner(void) {
                     sleeping = [name isEqual:NSWorkspaceWillSleepNotification];
                 else
                     inactive = [name isEqual:NSWorkspaceSessionDidResignActiveNotification];
+                expireReaders();
                 stop();
                 resetProbeBackoff();
                 if (!sleeping && !inactive) reconsiderPermission();
@@ -291,6 +301,7 @@ static void startOwner(void) {
     });
     dispatch_resume(timer);
     beginDemand();
+    startReaders();
 
 }
 static void stopOwner(void) {
@@ -301,6 +312,7 @@ static void stopOwner(void) {
     });
     dispatch_sync(controlQueue, ^{
         closing = true;
+        stopReaders();
         endDemand();
         dispatch_source_cancel(timer);
         timer = nil;
