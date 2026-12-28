@@ -8,7 +8,6 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
-#include "AudioNode.h"
 #include "Ring.h"
 
 static struct sockaddr_un endpoint(void) {

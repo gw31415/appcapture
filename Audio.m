@@ -146,22 +146,9 @@ static bool reserveSource(Group *g) {
         slot++;
     if (g->ring || slot == MaxGroups)
         return false;
-    const ANApi *api = audio_node_get_api(AN_VERSION_1_0);
-    if (!api || api->size < sizeof *api || api->version != AN_VERSION_1_0 ||
-        api->kind != AN_SOURCE || api->capabilities || !api->create || !api->renew ||
-        !api->epoch || !api->render || !api->destroy)
+    CaptureSource *ctx = createSource(g->uid.UTF8String);
+    if (!ctx)
         return false;
-    ANConfig config = {.size = sizeof config, .kind = AN_SOURCE, .rate = 48000,
-        .channels = 2, .max_frames = FeedFrames, .node_id = "selected", .sink_id = g->uid.UTF8String};
-    uint32_t latency = 0;
-    ANContext *ctx = NULL;
-    if (api->create(&config, &ctx, &latency) || !ctx)
-        return false;
-    if (latency > config.rate) {
-        api->destroy(ctx);
-        return false;
-    }
-    g->playback.api = api;
     g->playback.context = ctx;
     pthread_mutex_lock(&watchLock);
     g->slot = slot;
@@ -175,13 +162,13 @@ static bool renewOutputAt(Group *g, uint64_t now) {
         return false;
     // Repeated control ticks may share a clock sample. A live deadline
     // already committed on both sides needs no further renewal. Never mask
-    // a retired or partially retired lease, or relax the Source ABI.
+    // a retired or partially retired lease.
     uint64_t deadline = now + 750000000;
     Ring *r = state->context->ring;
     if (atomic_load(&r->confirmed) == deadline && atomic_load(&r->accepted) == deadline &&
         live(deadline))
         return true;
-    if (state->api->renew(state->context, deadline)) {
+    if (!renewSource(state->context, deadline)) {
         atomic_store(&state->failed, true);
         return false;
     }
@@ -227,7 +214,7 @@ static bool openOutput(Group *g) {
 
 static void stopSession(Group *g) {
     if (g->playback.context)
-        g->playback.api->renew(g->playback.context, 0);
+        retire(g->playback.context->ring);
     stopInput(g);
     if (g->consumer) {
         dispatch_source_cancel(g->consumer);
@@ -243,7 +230,6 @@ static void stopSession(Group *g) {
     g->slot = MaxGroups;
     g->ring = NULL;
     pthread_mutex_unlock(&watchLock);
-    if (g->playback.context)
-        g->playback.api->destroy(g->playback.context);
+    destroySource(g->playback.context);
     g->playback = (Playback){0};
 }

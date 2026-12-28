@@ -112,7 +112,7 @@ static NSDictionary *execute(NSDictionary *q, NSString *instance, pid_t pid, boo
     if (ui)
         pid = hosted ? getpid() : 0;
     if ([op isEqual:@"appcapture.window"])
-        return ui ? answer(AN_OK, panelData(nil)) : answer(AN_DENIED, nil);
+        return ui ? answer(ADS_OK, panelData(nil)) : answer(ADS_DENIED, nil);
     BOOL readOnly = [op isEqual:@"appcapture.status"] || [op isEqual:@"appcapture.panel"];
     if (!readOnly && ![op isEqual:@"appcapture.protect"]) {
         NSString *key = [instance stringByAppendingString:q[@"request_id"]];
@@ -124,10 +124,10 @@ static NSDictionary *execute(NSDictionary *q, NSString *instance, pid_t pid, boo
     }
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     NSString *old = message;
-    ANStatus status = manage(q, pid, out);
+    int32_t status = manage(q, pid, out);
     if (!status && !readOnly)
         reconcileDemand();
-    if (status == AN_STALE)
+    if (status == ADS_CONFLICT)
         out[@"message"] = @"設定が変わりました。対象を確認してやり直してください";
     else if (status)
         out[@"message"] = message != old && message.length ? message : @"操作を完了できません";

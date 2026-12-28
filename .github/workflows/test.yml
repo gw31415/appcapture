@@ -46,3 +46,10 @@ jobs:
           ./build.sh
           scripts/verify.sh build/AppCapture.app
           CODE_SIGN_IDENTITY=- scripts/install-driver.sh --verify-only
+      - name: Reject unexpected libraries on incremental builds
+        run: |
+          touch build/AppCapture.app/Contents/Frameworks/Unexpected.dylib
+          if ./build.sh; then
+            echo "Unexpected library was accepted" >&2
+            exit 1
+          fi

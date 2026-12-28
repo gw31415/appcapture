@@ -3,16 +3,14 @@
 #import "Key.h"
 #include <mach/mach_time.h>
 
-// Each group hosts one negotiated local AudioNode Source. Its non-RT serial
-// queue renders into a private packet, outside the tap and HAL callbacks.
-enum { FeedFrames = 256 };
+// Each group's non-RT serial queue writes private packets outside
+// the tap and HAL callbacks.
 typedef struct {
-    const ANApi *api;
-    ANContext *context;
+    CaptureSource *context;
     atomic_bool failed;
     AudioObjectID plugin;
     uint8_t uuid[16], secret[32];
-    uint64_t origin, frame, generation, index;
+    uint64_t origin, frame, generation;
     double ticksPerFrame;
 } Playback;
 
@@ -29,9 +27,8 @@ static bool flushPlayback(Playback *state, PCMWriter writer) {
     return !writer(state->plugin, [NSData dataWithBytes:&stop length:sizeof stop]);
 }
 static bool sendPlayback(Playback *state, PCMWriter writer) {
-    const ANApi *source = state->api;
-    ANContext *ctx = state->context;
-    uint64_t e = source->epoch(ctx);
+    CaptureSource *ctx = state->context;
+    uint64_t e = active(ctx->ring);
     if (state->generation && e != state->generation && !flushPlayback(state, writer))
         return false;
     if (!e)
@@ -49,21 +46,17 @@ static bool sendPlayback(Playback *state, PCMWriter writer) {
     memcpy(packet->uuid, state->uuid, 16);
     memcpy(packet->secret, state->secret, 32);
     packet->hostTime = time;
-    ANBlock block = {.size = sizeof block, .flags = gap ? AN_DISCONTINUITY : 0,
-                     .frame_index = state->index, .epoch = e,
-                     .samples = packet->samples, .frames = FeedFrames};
-    uint32_t valid = 0;
-    state->index += FeedFrames;
-    if (source->render(ctx, &block, &valid) || valid > FeedFrames)
+    unsigned valid;
+    if (!readSource(ctx, packet->samples, e, gap, &valid))
         return false;
     memset(packet->samples + 2 * valid, 0, (FeedFrames - valid) * 8);
     for (unsigned i = 0; i < valid * 2; i++)
         if (!isfinite(packet->samples[i]))
             return false;
-    if (source->epoch(ctx) != e)
+    if (active(ctx->ring) != e)
         return flushPlayback(state, writer);
     state->frame += FeedFrames;
     if (writer(state->plugin, payload))
         return false;
-    return source->epoch(ctx) == e || flushPlayback(state, writer);
+    return active(ctx->ring) == e || flushPlayback(state, writer);
 }

@@ -15,7 +15,7 @@ trap 'rm -f "$entitlements"' EXIT
 codesign --display --xml --entitlements - "$app" > "$entitlements"
 test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$entitlements")" = true
 test "$(nm -gU "$lib" | awk '$2=="T"{print $3}')" = _audio_device_service_get_api
-test ! -e "$app/Contents/Frameworks/AppCaptureControl.dylib"
+test "$(ls -A "$app/Contents/Frameworks")" = "$(printf 'AppCaptureService.dylib\nAppCaptureUI.dylib')"
 test "$(plutil -extract AudioDeviceService.Library raw "$plist")" = AppCaptureService.dylib
 test "$(plutil -extract AudioDeviceService.Identifier raw "$plist")" = dev.amas.appcapture.AppCaptureService
 if [ "${2:-}" = --developer-id ]; then

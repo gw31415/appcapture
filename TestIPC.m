@@ -201,7 +201,7 @@ static void server(bool host, NSString *path) {
             uint64_t ticket = g->ticket;
             fixtureReaders = [NSSet setWithObject:g->uid];
             NSDictionary *muted = @{@"generation":@2, @"demand":@[], @"downstream":@{testUID:@[]}};
-            assert(protect(muted, getpid()) == AN_OK);
+            assert(protect(muted, getpid()) == ADS_OK);
             reconcileDemand();
             assert(g->pending && g->ticket == ticket && !routeDemand.count);
             fixtureReaders = nil;

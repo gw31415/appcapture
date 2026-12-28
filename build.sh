@@ -4,11 +4,16 @@ app="${1:-$(dirname "$0")/build/AppCapture.app}"
 mkdir -p "$app/Contents/"{Frameworks,MacOS,Resources}
 contents="$(cd "$app/Contents" && pwd)"
 cd "$(dirname "$0")"
+for file in "$contents/Frameworks/"*.dylib; do
+    [[ -e "$file" ]] || continue
+    case "${file##*/}" in
+        AppCaptureService.dylib|AppCaptureUI.dylib) ;;
+        *) echo "Unexpected library: $file. Use a clean build directory." >&2; exit 1 ;;
+    esac
+done
 cp AudioRouterDeviceProvider.json "$contents/Resources/"
 cc=(xcrun clang -std=gnu11 -O2 -Wall -Werror -fobjc-arc -fvisibility=hidden -mmacosx-version-min=15.0 -Iinclude -framework Foundation -framework Security)
 lib="$contents/Frameworks/AppCaptureService.dylib"
-# An incremental rebuild must not leave the former public PCM entry point.
-rm -f "$contents/Frameworks/AudioNode.dylib" "$contents/Frameworks/AppCaptureControl.dylib"
 "${cc[@]}" -dynamiclib Service.m -framework AppKit -framework CoreAudio -framework CoreGraphics -install_name @rpath/AppCaptureService.dylib -o "$lib"
 ui="$contents/Frameworks/AppCaptureUI.dylib"
 "${cc[@]}" -dynamiclib Embedded.m -framework AppKit -framework QuartzCore -install_name @rpath/AppCaptureUI.dylib -o "$ui"
@@ -29,8 +34,8 @@ cat > "$contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>AppCapture</string>
 <key>CFBundleIdentifier</key><string>dev.amas.appcapture</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.0.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>選択したアプリの再生音を仮想入力に送ります。</string>

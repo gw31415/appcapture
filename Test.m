@@ -175,7 +175,7 @@ static void testSelection(void) {
     NSData *saved = inventorySnapshot;
     assert([@"conflict" writeToURL:inventoryPath atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
     uint64_t before = revision;
-    assert(commitSelection(g, @[@"new-app"]) == AN_FAILED);
+    assert(commitSelection(g, @[@"new-app"]) == ADS_OUTCOME_UNKNOWN);
     assert(!g->armed && !g->pending && !g->selection.count && g->saveIssue.length);
     assert(before != revision && ![registry[g->uid][@"apps"] count]);
     assert(![g->excluded containsObject:@"music"]);
@@ -187,12 +187,12 @@ static void testSelection(void) {
     assert(!afterConflict->selection.count && ![registry[g->uid][@"apps"] count]);
     assert(saveDevices() && readInventory());
     assert(![registry[g->uid][@"apps"] count]);
-    assert(setSelection(g, @[]) == AN_OK && !g->armed && !g->pending && !g->saveIssue);
+    assert(setSelection(g, @[]) == ADS_OK && !g->armed && !g->pending && !g->saveIssue);
     // An inaccessible destination must not promote any new selection.
     NSURL *ledger = inventoryPath;
     inventoryPath = nil;
     g->selection = @[@"keep", @"drop"];
-    assert((commitSelection(g, @[@"keep", @"uncommitted"]) == AN_FAILED));
+    assert((commitSelection(g, @[@"keep", @"uncommitted"]) == ADS_OUTCOME_UNKNOWN));
     assert([g->selection isEqual:@[@"keep"]]);
     inventoryPath = ledger;
     assert(saveDevices() && readInventory());
@@ -216,7 +216,7 @@ static void testRenewalCollision(void) {
         assert(g->ring->confirmed == now + 750000000 && g->ring->accepted == g->ring->confirmed);
         assert(renewOutputAt(g, now + 1) && g->ring->confirmed == now + 750000001);
         // Direct Source renewals still require strict forward progress.
-        assert(renewSource(g->playback.context, now + 750000001) == AN_STALE);
+        assert(!renewSource(g->playback.context, now + 750000001));
         assert(!renewOutputAt(g, now + 1) && outputFailed(g));
         assert(g->ring->confirmed == CLOSED && g->ring->accepted == CLOSED);
         stopSession(g);
@@ -226,18 +226,16 @@ static void testRenewalCollision(void) {
     puts("Same-clock output renewal, retirement and immediate retry passed");
 }
 static void testSession(void) {
-    const ANApi *api = audio_node_get_api(AN_VERSION_1_0);
-    assert(api && !api->capabilities && !api->catalog && !api->acknowledge);
     Group *g = [Group new];
     g->uid = @"fixture";
     Group *duplicate = [Group new];
     duplicate->uid = g->uid;
     assert(reserveSource(g) && !reserveSource(duplicate));
-    ANContext *ctx = g->playback.context;
-    assert(!api->epoch(ctx));
-    assert(api->renew(ctx, nowNS() + 150000000) == AN_OK);
+    CaptureSource *ctx = g->playback.context;
+    assert(!active(ctx->ring));
+    assert(renewSource(ctx, nowNS() + 150000000));
     g->ring->epoch = 33;
-    assert(api->epoch(ctx) == 33);
+    assert(active(ctx->ring) == 33);
     float data[128];
     for (int i = 0; i < 128; i++)
         data[i] = 0.25f;
@@ -248,18 +246,68 @@ static void testSession(void) {
     const ACInputPacket *packet = lastPCM.bytes;
     assert(packet->hostTime && packet->samples[0] == 0.25f && packet->samples[511] == 0.25f);
     ar_input_changed(1);
-    assert(!api->epoch(ctx));
+    assert(!active(ctx->ring));
     assert(sendPlayback(&g->playback, fixtureWrite));
     assert(lastPCM.length == sizeof(ACInputPacket) &&
            !((const ACInputPacket *)lastPCM.bytes)->hostTime);
     g->ring->epoch = 34;
-    assert(api->renew(ctx, nowNS() + 180000000) == AN_OK);
+    assert(renewSource(ctx, nowNS() + 180000000));
     usleep(200000);
-    assert(!api->epoch(ctx));
-    assert(api->renew(ctx, nowNS() + SECOND) == AN_STALE);
+    assert(!active(ctx->ring));
+    assert(!renewSource(ctx, nowNS() + SECOND));
     stopSession(g);
     assert(!reservations && reserveSource(duplicate));
     stopSession(duplicate);
+}
+static OSStatus invalidateDuringWrite(AudioObjectID plugin, NSData *data) {
+    if (data.length > sizeof(ACInputPacket))
+        ar_input_changed(1);
+    return fixtureWrite(plugin, data);
+}
+static void testFeedSwitch(void) {
+    Group *g = [Group new];
+    g->uid = @"switch";
+    assert(reserveSource(g) && renewOutput(g));
+    Playback *state = &g->playback;
+    Ring *ring = g->ring;
+    float input[128];
+    for (unsigned i = 0; i < 128; i++)
+        input[i] = .25f;
+    ring->epoch = 1;
+    for (unsigned i = 0; i < 8; i++)
+        push(ring, input, input, 1, 128, 1);
+    assert(sendPlayback(state, invalidateDuringWrite));
+    assert(!state->generation && lastPCM.length == sizeof(ACInputPacket));
+
+    // Leave the previous generation queued, then feed a different level.
+    ring->epoch = 2;
+    for (unsigned i = 0; i < 128; i++)
+        input[i] = -.5f;
+    for (unsigned i = 0; i < 6; i++)
+        push(ring, input, input, 1, 128, 2);
+    assert(sendPlayback(state, fixtureWrite));
+    const ACInputPacket *packet = lastPCM.bytes;
+    assert(lastPCM.length == sizeof(*packet) + FeedFrames * 8);
+    for (unsigned i = 0; i < FeedFrames * 2; i++)
+        assert(packet->samples[i] == -.5f);
+
+    // Simulate a short final read without depending on wall-clock jitter.
+    ring->read = ring->write - 65;
+    state->context->reader.phase = .5;
+    state->origin = mach_absolute_time();
+    state->frame = 0;
+    state->ticksPerFrame = 1e6;
+    assert(sendPlayback(state, fixtureWrite));
+    packet = lastPCM.bytes;
+    assert(lastPCM.length == sizeof(*packet) + FeedFrames * 8);
+    for (unsigned i = 0; i < FeedFrames * 2; i++)
+        assert(packet->samples[i] == (i < 128 ? -.5f : 0.f));
+
+    retire(ring);
+    assert(sendPlayback(state, fixtureWrite));
+    assert(!state->generation && lastPCM.length == sizeof(ACInputPacket));
+    stopSession(g);
+    puts("Generation switch, partial stereo read and revocation flush passed");
 }
 static void testDelegation(void) {
     assert(!showIcon(SMAppServiceStatusNotRegistered));
@@ -274,12 +322,12 @@ static void testDelegation(void) {
     generation = 5;
     NSString *origin = uidFor(NSUUID.UUID);
     downstream = @{origin : [NSSet setWithObject:@"old"]};
-    assert((protect(@{@"demand": @[], @"generation" : @4, @"downstream" : @{}}, pid) == AN_STALE));
-    assert((protect(@{@"demand": @[], @"generation" : @5, @"downstream" : @{}}, pid) == AN_STALE));
+    assert((protect(@{@"demand": @[], @"generation" : @4, @"downstream" : @{}}, pid) == ADS_CONFLICT));
+    assert((protect(@{@"demand": @[], @"generation" : @5, @"downstream" : @{}}, pid) == ADS_CONFLICT));
     assert((protect(
                 @{@"demand": @[], @"generation" : @5,
                   @"downstream" : @{origin : @[ @"old" ]}},
-                pid) == AN_OK));
+                pid) == ADS_OK));
     assert(showIcon(SMAppServiceStatusEnabled));
     Group *g = [Group new], *local = [Group new];
     g->uid = uidFor(NSUUID.UUID);
@@ -293,14 +341,14 @@ static void testDelegation(void) {
           @"payload" : @{@"id":groupID(g), @"bundle_ids":@[]},
           @"expected_revision" : @(revision + 1)};
     NSDictionary *q = @{@"op" : @"appcapture.put", @"args" : args};
-    assert(manage(q, pid, out) == AN_STALE && !g->armed);
-    assert(manage(q, getpid(), out) == AN_DENIED);
-    assert(manage(@{@"op" : @"create"}, pid, out) != AN_OK);
+    assert(manage(q, pid, out) == ADS_CONFLICT && !g->armed);
+    assert(manage(q, getpid(), out) == ADS_DENIED);
+    assert(manage(@{@"op" : @"create"}, pid, out) != ADS_OK);
     routeDemand = [NSSet setWithObject:g->uid];
     detachTransfer();
     assert(!routeDemand && detachedDemand && !releaseIfIdle() && hostPID == pid);
     assert([downstream[origin] containsObject:@"old"]);
-    assert((protect(@{@"demand":@[], @"generation":@4, @"downstream":@{}}, pid) == AN_STALE));
+    assert((protect(@{@"demand":@[], @"generation":@4, @"downstream":@{}}, pid) == ADS_CONFLICT));
     assert([downstream[origin] containsObject:@"old"]);
     uint64_t limit = nowNS() + 3 * SECOND;
     while (hostPID && nowNS() < limit)
@@ -407,7 +455,7 @@ static void testHAL(void) {
     update = packet(uuid, nil, key);
     assert(
         !driver->SetPropertyData(fixtureHAL, plugin, 0, &table, 0, NULL, sizeof update, &update));
-    puts("AppCapture tap fixture -> AudioNode -> HAL private feed -> stereo input passed");
+    puts("AppCapture tap fixture -> ring -> HAL private feed -> stereo input passed");
 }
 static void testIsolation(void) {
     Group *a = fixtureGroup(@"A", @"game"), *b = fixtureGroup(@"B", @"music");
@@ -473,8 +521,6 @@ static void testNames(void) {
 
 int main(void) {
     @autoreleasepool {
-        assert(!audio_node_get_api(0x20000));
-        assert(audio_node_get_api(0x10000)->kind == AN_SOURCE);
         groups = [NSMutableDictionary dictionary];
         registry = [NSMutableDictionary dictionary];
         testClock(1.0001, 128);
@@ -494,6 +540,7 @@ int main(void) {
         testIsolation();
         testRenewalCollision();
         testSession();
+        testFeedSwitch();
         if (getenv("AC_TEST_HAL"))
             testHAL();
         testCycles();

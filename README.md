@@ -34,6 +34,7 @@ AudioRouter では、配線図とデバイス管理画面のどちらからで�
 - 一覧の `inspect` は台帳から UID、表示名、種類だけを返します。管理用のロック、機器登録、設定の保存、プロセスの列挙を行いません。個別の操作は管理用セッションで対象の UID と世代を確認します。AudioRouter の公開窓口は `provider.list`、`provider.panel`、`provider.put` です。以下は提供元内部の処理です。選択プロファイル 2 の `appcapture.status` は機器名、UID と表示用の概要だけを一覧に返します。選択と候補は画面を表示したときに `appcapture.panel` で対象の 1 台に絞って取得します。単独版は専用の画面要求を使います。追加する音源は保存時に実行中の候補と照合し、循環する選択を拒否します。終了したアプリは選択を維持したまま外せます。
 
 - 初回の管理時に `$XDG_CONFIG_HOME/appcapture/groups.json`（未指定時は `~/.config/appcapture/groups.json`）の保存先を AppCapture の設定領域へ記録し、単独版と AudioRouter で共用します。別の場所にもファイルがある場合は競合として読み込みを止めます。ファイルに保存するのは各入力の `uid`、`name`、`bundle_ids` です。専用鍵と循環防止のための除外記録はこの Mac に保管します。
+- 各入力のタップは専用リングに書き込みます。`Feed.h` の直列キューは `Source.h` から 48 kHz ステレオを 256 フレームずつ読み、足りない分を無音で埋めて時刻付きで専用 HAL に渡します。読み出しと送信の前後で世代と期限を照合し、切り替え時は HAL に残った音声も破棄します。
 - `Demand.m` は専用 HAL の利用通知を受け、アプリの表示状態にかかわらず、実際に対象の入力を読む外部プロセスを調べます。AudioRouter 自身の読み取りは除きます。`appcapture.protect` の `demand` はミュートされていない経路が使う入力 UID の配列です。いずれかで使用され、音源が選択されている入力に限り音を取得します。
 - `downstream` は循環検査用の下流 UID 配列を入力ごとに持ちます。経路切り替え中は旧経路も含めます。`demand` と `downstream` のどちらが変わっても世代を更新します。`Sessions.m` は直接と間接の読み取り先を追跡します。循環する候補は `unavailable_ids` に返します。制御接続の切断時または 3 秒間更新がない場合は経路による需要のみを取り消します。以前の下流情報は新しい保護情報の適用またはホスト終了まで残します。再取得時もホストは処理中の旧経路を含めてください。
 - 単独版は端末の利用状況が不明な場合や権限確認中は移行しません。移行時にはロックを解放し、署名を確認したホストから新しい保護情報の適用を確認します。8 秒以内に応答がなく、別の所有者がロックを持っていなければ単独版が管理を再開します。
@@ -56,7 +57,7 @@ AppCapture は AudioRouter のドライバなしで利用できます。旧版�
 - `./driver/test.sh` で専用ドライバと利用通知を検証できます。その後に `AC_TEST_HAL=1 ./test.sh` でプロセス内にテスト用 HAL を読み込み、合成音声が専用ステレオ入力まで届くことを検証できます。`./scripts/verify.sh build/AppCapture.app --developer-id` は配布署名、ライブラリのハッシュ、ABI、権限を検証します。
 - これらの試験は実際の通話や収録を行いません。初回の録音許可、複数の受信アプリ、通話時の返送防止、スリープ復帰、実際の遅延は実機で別途確認してください。
 
-`include/` はビルドと試験が使う C ヘッダーを置く場所です。`AppCapture.h` はこのリポジトリが持ち、アプリと専用ドライバの間で受け渡す形式を定義します。`AudioNode.h`・`DeviceOptions.h`・`DeviceService.h` は [AudioRouter](https://github.com/gw31415/audiorouter) の `protocol/include` の写しで、内容は同じに保ちます。変えるときは AudioRouter を先に直し、そこから写し直します。
+`include/` はビルドと試験が使う C ヘッダーを置く場所です。`AppCapture.h` はこのリポジトリが持ち、アプリと専用ドライバの間で受け渡す形式を定義します。`DeviceOptions.h`・`DeviceService.h` は [AudioRouter](https://github.com/gw31415/audiorouter) の `protocol/include` の写しで、内容は同じに保ちます。変えるときは AudioRouter を先に直し、そこから写し直します。
 
 配布物は `NOTARY_PROFILE` を指定して `./scripts/package.sh` で作ります。試験と Developer ID による署名を経て、公証した `build/AppCapture-macos-arm64.zip` と SHA-256 を出力します。
 
