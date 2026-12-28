@@ -137,8 +137,24 @@ static AudioObjectID capturePlugin(void) {
     return plugin;
 }
 static bool ownedInput(AudioObjectID plugin, AudioObjectID device) {
-    return plugin && device &&
-        [objectList(plugin, address(kAudioPlugInPropertyDeviceList)) containsObject:@(device)];
+    if (!plugin || !device)
+        return false;
+    // Hidden devices are omitted from both enumerations. Require the
+    // selected plug-in and the system to resolve the same UID to this object.
+    AudioObjectPropertyAddress property = address(kAudioDevicePropertyDeviceUID);
+    CFStringRef value = NULL;
+    UInt32 size = sizeof(value);
+    if (AudioObjectGetPropertyData(device, &property, 0, NULL, &size, &value) ||
+        size != sizeof(value) || !value)
+        return false;
+    NSString *uid = CFBridgingRelease(value);
+    if (translate(uid, kAudioHardwarePropertyTranslateUIDToDevice) != device)
+        return false;
+    property = address(kAudioPlugInPropertyTranslateUIDToDevice);
+    AudioObjectID resolved = 0;
+    size = sizeof(resolved);
+    return !AudioObjectGetPropertyData(plugin, &property, sizeof(uid), &uid, &size, &resolved)
+        && size == sizeof(resolved) && resolved == device;
 }
 static bool reserveSource(Group *g) {
     unsigned slot = 0;

@@ -47,6 +47,10 @@ typedef struct {
     _Alignas(128) atomic_ullong samples[Frames];
 } Device;
 
+// HAL custom device property, CFData "APV1" and a single publication byte.
+#define VisibilityKey CFSTR("dev.amas.appcapture.private.v1")
+#define Publication 'apv1'
+static CFMutableDictionaryRef hidden;
 static Device devices[Slots];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static dispatch_queue_t storage;
@@ -272,6 +276,13 @@ done:
 }
 static OSStatus initialize(Driver driver, AudioServerPlugInHostRef h) {
     host = h;
+    CFPropertyListRef visibility=NULL;
+    if(h && h->CopyFromStorage && !h->CopyFromStorage(h,VisibilityKey,&visibility) && visibility) {
+        if(CFGetTypeID(visibility)==CFDictionaryGetTypeID())
+            hidden=CFDictionaryCreateMutableCopy(NULL,0,visibility);
+        CFRelease(visibility);
+    }
+    if(!hidden) hidden=CFDictionaryCreateMutable(NULL,0,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
     storage = dispatch_queue_create("dev.amas.appcapture.storage", DISPATCH_QUEUE_SERIAL);
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);
@@ -436,6 +447,22 @@ static OSStatus property(ID id, const Address *a, UInt32 qs, const void *q, UInt
         }
     }
     switch (s) {
+    case kAudioObjectPropertyCustomPropertyInfoList: {
+        AudioServerPlugInCustomPropertyInfo info={Publication,kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,0};
+        VALUE(AudioServerPlugInCustomPropertyInfo,info);
+    }
+    case Publication: {
+        if (a->mScope != kAudioObjectPropertyScopeGlobal || a->mElement || qs) return Unknown;
+        if (writable) *writable=true;
+        *size=sizeof(CFDataRef);
+        if(out) {
+            if(cap<*size) return BadSize;
+            UInt8 packet[]={'A','P','V','1',!CFDictionaryContainsKey(hidden,d->uid)};
+            CFDataRef value=CFDataCreate(NULL,packet,5);
+            memcpy(out,&value,*size);
+        }
+        return 0;
+    }
     case kAudioDevicePropertyDeviceUID:
         REF(d->uid);
     case kAudioDevicePropertyModelUID:
@@ -456,7 +483,7 @@ static OSStatus property(ID id, const Address *a, UInt32 qs, const void *q, UInt
     case kAudioDevicePropertyClockIsStable:
         U(1);
     case kAudioDevicePropertyDeviceCanBeDefaultDevice:
-        U(a->mScope != kAudioObjectPropertyScopeOutput);
+        U(!CFDictionaryContainsKey(hidden,d->uid) && a->mScope != kAudioObjectPropertyScopeOutput);
     case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
         U(0);
     case kAudioDevicePropertyClockDomain:
@@ -464,8 +491,9 @@ static OSStatus property(ID id, const Address *a, UInt32 qs, const void *q, UInt
     case kAudioDevicePropertyLatency:
         U(512);
     case kAudioDevicePropertySafetyOffset:
+    U(0);
     case kAudioDevicePropertyIsHidden:
-        U(0);
+        U(CFDictionaryContainsKey(hidden,d->uid));
     case kAudioObjectPropertyControlList:
         goto ids;
     case kAudioDevicePropertyNominalSampleRate:
@@ -572,6 +600,24 @@ static OSStatus set(Driver driver, ID id, pid_t pid, const Address *a, UInt32 qs
             err = Invalid;
         else if (size != expected)
             err = BadSize;
+        else if (a->mSelector == Publication) {
+            CFDataRef value;
+            memcpy(&value,data,sizeof value);
+            const UInt8 *bytes=value && CFGetTypeID(value)==CFDataGetTypeID() && CFDataGetLength(value)==5 ? CFDataGetBytePtr(value):NULL;
+            if(!bytes || memcmp(bytes,"APV1",4) || bytes[4]>1) err=Invalid;
+            else {
+                Device *d=lookup(id);
+                if(bytes[4]) CFDictionaryRemoveValue(hidden,d->uid);
+                else CFDictionarySetValue(hidden,d->uid,kCFBooleanTrue);
+                CFDictionaryRef snapshot=CFDictionaryCreateCopy(NULL,hidden);
+                dispatch_async(storage,^{
+                    if(host && host->WriteToStorage) host->WriteToStorage(host,VisibilityKey,snapshot);
+                    CFRelease(snapshot);
+                    const Address a={kAudioDevicePropertyIsHidden,kAudioObjectPropertyScopeGlobal,0};
+                    if(host && host->PropertiesChanged) host->PropertiesChanged(host,id,1,&a);
+                });
+            }
+        }
         else if (a->mSelector == kAudioStreamPropertyIsActive) {
             Device *d = lookup(id);
             UInt32 active;

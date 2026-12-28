@@ -8,7 +8,7 @@ id=dev.amas.virtualmix
 descriptors="<string>$id.receive</string><string>$id.send</string>"
 if [ "${APP_CAPTURE:-0}" = 1 ]; then
     name=AppCapture
-    version=0.1.0
+    version=1.1.1
     id=dev.amas.appcapture
     descriptors="<string>$id.receive</string>"
 fi

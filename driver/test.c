@@ -27,6 +27,7 @@ static OSStatus writeStorage(AudioServerPlugInHostRef h, CFStringRef key, CFProp
     return 0;
 }
 static OSStatus readStorage(AudioServerPlugInHostRef h, CFStringRef key, CFPropertyListRef *out) {
+    if(CFEqual(key,CFSTR("dev.amas.appcapture.private.v1"))) { *out=NULL; return 0; }
     assert(CFEqual(key, CFSTR("dev.amas.appcapture.inputs.v1")));
     *out = saved ? CFRetain(saved) : NULL;
     return 0;
