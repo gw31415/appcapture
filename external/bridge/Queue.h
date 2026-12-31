@@ -9,15 +9,17 @@
 // One producer and one consumer. Only reset after both have drained.
 struct BridgeQueue {
     struct Sample {
-        uint64_t epoch, sequence, time;
-        uint32_t count;
+        uint64_t epoch, time;
         float left, right;
     };
+    static_assert(sizeof(Sample) == 24);
     static_assert(std::atomic<uint64_t>::is_always_lock_free);
     std::vector<Sample> samples;
+    // Only the publication boundary needs the producer callback length.
+    std::vector<uint32_t> lengths;
     uint32_t target, block, mask;
     std::atomic<uint64_t> read{0}, write{0}, drops{0};
-    uint64_t serial = 0, seen = 0, start = 0, first = 0, base = 0, consumed = 0;
+    uint64_t seen = 0, start = 0, first = 0, base = 0, consumed = 0;
     uint64_t faults[3]{};
     unsigned failures = 0;
     double ratio = 1, estimate = 0, fraction = 0, level = 0;
@@ -47,17 +49,22 @@ struct BridgeQueue {
         block = std::max(b,h);
         target = 2 * block + 2 + 128;
         samples.resize(std::bit_ceil(2 * target));
+        lengths.resize(samples.size());
         mask = samples.size() - 1;
     }
     bool push(uint64_t epoch, uint64_t now, unsigned n, const float *left, const float *right, int stride) {
+        if (!n) return true; // No publication, including its boundary metadata.
         auto pos = write.load(std::memory_order_relaxed);
         if (pos - read.load(std::memory_order_acquire) + n > samples.size()) {
             drops.fetch_add(1, std::memory_order_release);
             return false;
         }
-        ++serial;
+        // A single release publishes the contiguous block. Failed writes never
+        // move the cursor and are reported by drops, so adjacent slots need
+        // no redundant block sequence numbers.
         for (unsigned i=0; i<n; ++i)
-            samples[(pos+i)&mask] = {epoch,serial,now,n,left[i*stride],right[i*stride]};
+            samples[(pos+i)&mask] = {epoch,now,left[i*stride],right[i*stride]};
+        lengths[(pos+n-1)&mask] = n;
         write.store(pos+n, std::memory_order_release);
         return true;
     }
@@ -85,14 +92,15 @@ struct BridgeQueue {
             // Each estimate adds another 250 ms of independently sampled edges.
             if (end == pos) { consumed += n; return false; }
             auto last = samples[(end-1)&mask];
+            auto count = lengths[(end-1)&mask];
             if (last.epoch != epoch || last.time < first) return discontinuity(now,end);
             if (!first) {
                 first = last.time;
-                base = end-last.count;
+                base = end-count;
                 start = now;
                 consumed = 0;
             }
-            producer.sample(end-last.count-base,last.time-first);
+            producer.sample(end-count-base,last.time-first);
             consumer.sample(consumed,now-start);
             if (now-start >= (consumer.windows+1)*250000000ULL) {
                 double rate = (1+consumer.finish())/(1+producer.finish());
@@ -122,12 +130,20 @@ struct BridgeQueue {
         level += dt/(1+dt)*(error-level);
         double desired = std::clamp(estimate+level/96000.0,0.999,1.001);
         ratio += std::clamp(desired-ratio,-dt*0.0001,dt*0.0001);
+        // Exactly synchronized clocks can copy whole frames. Keep the same
+        // epoch and deadline checks, including the lookahead sample.
+        const bool aligned = ratio == 1 && fraction == 0;
         for (unsigned i=0; i<n; ++i) {
             auto &a = samples[pos&mask], &b = samples[(pos+1)&mask];
             if (a.epoch != epoch || b.epoch != epoch || now < a.time ||
-                now-a.time > samples.size()*1000000000ULL/48000 ||
-                (b.sequence != a.sequence && b.sequence != a.sequence+1))
+                now-a.time > samples.size()*1000000000ULL/48000)
                 return discontinuity(now,end);
+            if (aligned) {
+                left[i*stride] = a.left;
+                right[i*stride] = a.right;
+                ++pos;
+                continue;
+            }
             left[i*stride] = std::lerp(a.left,b.left,float(fraction));
             right[i*stride] = std::lerp(a.right,b.right,float(fraction));
             fraction += ratio;

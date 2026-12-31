@@ -2,16 +2,10 @@
 set -eu
 cd "$(dirname "$0")/../.."
 shasum -a 256 -c external/bridge/sdk.sha256 >/dev/null
-name=VirtualMix
-version=0.2.0
-id=dev.amas.virtualmix
-descriptors="<string>$id.receive</string><string>$id.send</string>"
-if [ "${APP_CAPTURE:-0}" = 1 ]; then
-    name=AppCapture
-    version=1.1.1
-    id=dev.amas.appcapture
-    descriptors="<string>$id.receive</string>"
-fi
+name=AppCapture
+version=1.1.1
+id=dev.amas.appcapture
+descriptors="<string>$id.receive</string>"
 out=build/external/$name.clap
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
 cp vendor/clap/LICENSE "$out/Contents/Resources/CLAP-LICENSE"
@@ -29,7 +23,7 @@ cat > "$out/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 xcrun clang++ -arch arm64 -mmacosx-version-min=15.0 -std=c++20 -Wall -Wextra -Werror \
-    -DBRIDGE_VERSION="\"$version\"" -DAPP_CAPTURE="${APP_CAPTURE:-0}" -fobjc-arc -fvisibility=hidden -O2 -bundle \
+    -DBRIDGE_VERSION="\"$version\"" -DAPP_CAPTURE=1 -fobjc-arc -fvisibility=hidden -O2 -Wl,-dead_strip,-x -bundle \
     -Ivendor/clap/include -framework AppKit -framework CoreAudio -framework Security \
     -framework AVFoundation external/bridge/Plugin.mm -o "$out/Contents/MacOS/$name"
 timestamp=--timestamp=none

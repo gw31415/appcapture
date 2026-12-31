@@ -108,6 +108,38 @@ static void exercise(const clap_plugin_factory_t *f,unsigned index) {
     p->destroy(p);
     printf("%s passed\n",desc->id);
 }
+static void publicationBoundaries() {
+    BridgeQueue q(64,64);
+    float l[64]{}, r[64]{};
+    // Multiple pushes per pull, a wrap and an empty callback at the boundary.
+    q.read = q.write = q.mask-3;
+    assert(q.push(1,10,7,l,r,1) && q.push(1,11,13,l,r,1));
+    assert(q.push(1,12,0,nullptr,nullptr,1));
+    assert(!q.pull(1,13,20,l,r,1));
+    assert(q.first == 11 && q.base == q.mask-3+7 && q.read == q.write);
+    while (q.push(1,14,64,l,r,1)) {}
+    assert(!q.pull(1,15,64,l,r,1) && q.failures == 1 && q.read == q.write);
+}
+static void alignedPlayback() {
+    for (bool revoke : {false,true}) {
+        BridgeQueue q(64,64);
+        q.measured = true;
+        q.estimate = 1;
+        q.read = q.write = q.mask-3;
+        float input[512]{}, output[16]{};
+        for (int i=0; i<8; ++i) input[i] = (i+1)/8.f;
+        assert(q.push(1,10,8,input,input+8,1));
+        assert(q.push(revoke?2:1,11,q.target-8,input,input,1));
+        assert(q.pull(1,12,8,output,output+1,2) == !revoke);
+        if (revoke) {
+            assert(q.failures == 1 && q.read == q.write);
+        } else {
+            assert(q.read == q.mask-3+8 && q.fraction == 0);
+            for (int i=0; i<8; ++i)
+                assert(output[2*i] == input[i] && output[2*i+1] == 0);
+        }
+    }
+}
 static void simulate(unsigned b,unsigned h,int ppm) {
     BridgeQueue q(b,h);
     float source[2048],l[2048],r[2048];
@@ -142,6 +174,8 @@ int main(int argc,char **argv) {
         first.release(); second.release();
         assert(third.acquire(true) && !first.acquire(false));
         third.release();
+        publicationBoundaries();
+        alignedPlayback();
         for (unsigned b:{1,15,32,64,128,256,480,1024,2048})
             for (unsigned h:{1,15,32,64,128,256,480,1024})
                 for (int ppm:{-500,500}) {simulate(b,h,ppm); simulate(h,b,ppm);}

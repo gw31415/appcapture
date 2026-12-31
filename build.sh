@@ -12,12 +12,12 @@ for file in "$contents/Frameworks/"*.dylib; do
     esac
 done
 cp AudioRouterDeviceProvider.json "$contents/Resources/"
-cc=(xcrun clang -std=gnu11 -O2 -Wall -Werror -fobjc-arc -fvisibility=hidden -mmacosx-version-min=15.0 -Iinclude -framework Foundation -framework Security)
+cc=(xcrun clang -std=gnu11 -Wl,-dead_strip,-x -Wall -Werror -fobjc-arc -fvisibility=hidden -mmacosx-version-min=15.0 -Iinclude -framework Foundation -framework Security)
 lib="$contents/Frameworks/AppCaptureService.dylib"
-"${cc[@]}" -dynamiclib Service.m -framework AppKit -framework CoreAudio -framework CoreGraphics -install_name @rpath/AppCaptureService.dylib -o "$lib"
+"${cc[@]}" -O2 -dynamiclib Service.m -framework AppKit -framework CoreAudio -framework CoreGraphics -install_name @rpath/AppCaptureService.dylib -o "$lib"
 ui="$contents/Frameworks/AppCaptureUI.dylib"
-"${cc[@]}" -dynamiclib Embedded.m -framework AppKit -framework QuartzCore -install_name @rpath/AppCaptureUI.dylib -o "$ui"
-"${cc[@]}" App.m -framework AppKit -framework ServiceManagement -framework CoreAudio -framework CoreGraphics -o "$contents/MacOS/AppCapture"
+"${cc[@]}" -Oz -dynamiclib Embedded.m -framework AppKit -framework QuartzCore -install_name @rpath/AppCaptureUI.dylib -o "$ui"
+"${cc[@]}" -Oz App.m -framework AppKit -framework ServiceManagement -framework CoreAudio -framework CoreGraphics -o "$contents/MacOS/AppCapture"
 sign=(codesign --force --options runtime --sign "${CODE_SIGN_IDENTITY:--}")
 if [[ ${CODE_SIGN_IDENTITY:--} != - ]]; then
     if [[ ${APP_CAPTURE_NO_TIMESTAMP:-0} == 1 ]]; then sign+=(--timestamp=none); else sign+=(--timestamp); fi

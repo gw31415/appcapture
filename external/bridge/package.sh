@@ -2,12 +2,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 : "${NOTARY_PROFILE:?notarytool keychain profile required}"
-name=VirtualMix
-id=dev.amas.virtualmix.external
-if [ "${APP_CAPTURE:-0}" = 1 ]; then
-    name=AppCapture
-    id=dev.amas.appcapture.external
-fi
+name=AppCapture
+id=dev.amas.appcapture.external
 CODE_SIGN_IDENTITY=- external/bridge/test.sh
 RELEASE=1 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:-Developer ID Application}" external/bridge/build.sh
 tmp=$(mktemp -d)
